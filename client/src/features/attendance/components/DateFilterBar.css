@@ -173,10 +173,12 @@
     width: 100%;
     min-width: 0;
     height: 36px;
-    padding: 0 6px;
-    font-size: 0.75rem;
+    padding: 0 5px;
+    font-size: 0.65rem;
+    line-height: 1.35;
     justify-content: center;
     gap: 4px;
     box-sizing: border-box;
+    overflow: hidden;
   }
 }

@@ -46,9 +46,16 @@
   gap: 6px;
 }
 
+.drf-label-full,
+.drf-label-short {
+  line-height: 1.35;
+  transform: translateY(1.5px);
+}
+
 .drf-trigger-icon {
   color: var(--text-secondary);
   transition: color 0.15s ease;
+  flex-shrink: 0;
 }
 
 .drf-trigger-btn.is-filtered .drf-trigger-icon {
@@ -161,6 +168,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.drf-preset-item-label span {
+  line-height: 1.35;
+  transform: translateY(1px);
 }
 
 .drf-preset-badge {
@@ -387,7 +399,26 @@
 
   .drf-trigger-btn {
     width: auto;
-    padding: 0 6px;
+    padding: 0 5px;
+    font-size: 10.5px;
+    line-height: 1.35;
+  }
+
+  .drf-trigger-left {
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .drf-trigger-btn .drf-trigger-icon {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+  }
+
+  .drf-preset-item {
+    font-size: 12px;
+    padding: 7px 9px;
   }
 
   /* Single mode (Daily): on mobile screen, show only the calendar directly */
@@ -421,7 +452,11 @@
   }
 
   .drf-label-short {
-    display: inline !important;
+    display: inline-block !important;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .drf-chevron {
