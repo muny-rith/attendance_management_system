@@ -1,7 +1,17 @@
 import React from 'react';
-import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import DateRangeFilter from '../../../shared/components/ui/DateRangeFilter';
 import './DateFilterBar.css';
+
+function shiftYMD(dateStr, deltaDays) {
+  const base = dateStr ? new Date(`${dateStr}T00:00:00`) : new Date();
+  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  safeBase.setDate(safeBase.getDate() + deltaDays);
+  const y = safeBase.getFullYear();
+  const m = String(safeBase.getMonth() + 1).padStart(2, '0');
+  const d = String(safeBase.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const DateFilterBar = ({
   search,
@@ -15,23 +25,14 @@ const DateFilterBar = ({
   startDate,
   endDate,
   onCustomRangeChange,
+  onReset,
 }) => {
   const handlePrevDay = () => {
-    const current = new Date(selectedDate || new Date());
-    current.setDate(current.getDate() - 1);
-    const y = current.getFullYear();
-    const m = String(current.getMonth() + 1).padStart(2, '0');
-    const d = String(current.getDate()).padStart(2, '0');
-    onSingleDateChange(`${y}-${m}-${d}`);
+    onSingleDateChange(shiftYMD(selectedDate, -1));
   };
 
   const handleNextDay = () => {
-    const current = new Date(selectedDate || new Date());
-    current.setDate(current.getDate() + 1);
-    const y = current.getFullYear();
-    const m = String(current.getMonth() + 1).padStart(2, '0');
-    const d = String(current.getDate()).padStart(2, '0');
-    onSingleDateChange(`${y}-${m}-${d}`);
+    onSingleDateChange(shiftYMD(selectedDate, 1));
   };
 
   return (
@@ -41,10 +42,21 @@ const DateFilterBar = ({
         <Search size={16} className="search-icon" />
         <input
           type="text"
-          placeholder="Search employee or identifier..."
+          placeholder={isDaily ? 'Search staff name, role, or status...' : 'Search employee or identifier...'}
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
         />
+        {search && (
+          <button
+            type="button"
+            className="search-clear-btn"
+            onClick={() => onSearchChange('')}
+            title="Clear search"
+            aria-label="Clear search"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
       <div className="filter-controls-group">
@@ -61,25 +73,24 @@ const DateFilterBar = ({
             </button>
 
             <DateRangeFilter
+              key="daily-single-date"
               mode="single"
               value={selectedDate === todayStr ? 'today' : 'custom'}
               onChange={(val) => {
                 if (val === 'today' && todayStr) {
                   onSingleDateChange(todayStr);
                 } else if (val === 'yesterday') {
-                  const y = new Date();
-                  y.setDate(y.getDate() - 1);
-                  const pad = (n) => String(n).padStart(2, '0');
-                  onSingleDateChange(`${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`);
+                  onSingleDateChange(shiftYMD(todayStr, -1));
                 }
               }}
               customRange={{
-                start: selectedDate || startDate,
-                end: selectedDate || endDate,
+                start: selectedDate || todayStr,
+                end: selectedDate || todayStr,
               }}
               onCustomRangeChange={({ start }) => {
                 if (start) onSingleDateChange(start);
               }}
+              onReset={onReset}
               align="right"
             />
 
@@ -95,10 +106,12 @@ const DateFilterBar = ({
         ) : (
           /* 3. Range Filter for Raw Logs */
           <DateRangeFilter
+            key="logs-range-date"
             value={preset || 'today'}
             onChange={onPresetChange}
             customRange={{ start: startDate, end: endDate }}
             onCustomRangeChange={onCustomRangeChange}
+            onReset={onReset}
             defaultPreset="today"
             placeholder="Today"
             align="right"

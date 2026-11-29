@@ -1,6 +1,27 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Calendar, ChevronDown, Check, Clock, Sparkles, ArrowRight, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { Calendar, ChevronDown, Check, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import './DateRangeFilter.css';
+
+function parseLocalDate(dateStr) {
+  if (!dateStr) return null;
+  const d = new Date(`${dateStr}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatYMD(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatDisplayDate(dateStr, includeYear = true) {
+  const d = parseLocalDate(dateStr);
+  if (!d) return dateStr;
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+}
 
 export const DATE_PRESETS = [
   { id: 'today', label: 'Today', icon: Clock, badge: '1D' },
@@ -93,6 +114,7 @@ export const DateRangeFilter = ({
   onChange,
   customRange = { start: '', end: '' },
   onCustomRangeChange,
+  onReset,
   align = 'auto', // 'auto' | 'left' | 'right'
   defaultPreset = 'today',
   placeholder = 'Today',
@@ -109,23 +131,23 @@ export const DateRangeFilter = ({
     onOpenChangeRef.current = onOpenChange;
   }, [onOpenChange]);
 
-  const setIsOpen = (next) => {
-    const val = typeof next === 'function' ? next(isOpen) : next;
+  const setIsOpen = useCallback((next) => {
     if (isControlled) {
+      const val = typeof next === 'function' ? next(isOpen) : next;
       onOpenChangeRef.current?.(val);
     } else {
-      setInternalIsOpen(val);
+      setInternalIsOpen(next);
     }
-  };
+  }, [isControlled, isOpen]);
   const [localStart, setLocalStart] = useState(customRange.start || '');
   const [localEnd, setLocalEnd] = useState(customRange.end || '');
   const [dropdownAlign, setDropdownAlign] = useState(align === 'right' ? 'right' : 'left');
   const ref = useRef(null);
 
   // Embedded calendar state (Option 2)
-  const initialDate = localStart ? new Date(localStart) : new Date();
-  const [calMonth, setCalMonth] = useState(isNaN(initialDate.getTime()) ? new Date().getMonth() : initialDate.getMonth());
-  const [calYear, setCalYear] = useState(isNaN(initialDate.getTime()) ? new Date().getFullYear() : initialDate.getFullYear());
+  const initialDate = parseLocalDate(localStart) || new Date();
+  const [calMonth, setCalMonth] = useState(initialDate.getMonth());
+  const [calYear, setCalYear] = useState(initialDate.getFullYear());
 
   const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -191,8 +213,8 @@ export const DateRangeFilter = ({
     setLocalEnd(nextEnd);
 
     if (nextStart) {
-      const d = new Date(nextStart + 'T00:00:00');
-      if (!isNaN(d.getTime())) {
+      const d = parseLocalDate(nextStart);
+      if (d) {
         setCalMonth(d.getMonth());
         setCalYear(d.getFullYear());
       }
@@ -209,7 +231,7 @@ export const DateRangeFilter = ({
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen, isControlled]);
+  }, [isOpen, setIsOpen]);
 
   // Compute alignment when opened so it never clips off-screen
   useEffect(() => {
@@ -243,45 +265,52 @@ export const DateRangeFilter = ({
 
   const handleSelectPreset = (presetId) => {
     if (mode === 'single') {
-      const now = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      let target = '';
-      if (presetId === 'today') {
-        target = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-      } else if (presetId === 'yesterday') {
-        now.setDate(now.getDate() - 1);
-        target = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const targetDate = new Date();
+      if (presetId === 'yesterday') {
+        targetDate.setDate(targetDate.getDate() - 1);
       }
-      if (target) {
-        setLocalStart(target);
-        setLocalEnd(target);
+      const target = formatYMD(targetDate);
+      setLocalStart(target);
+      setLocalEnd(target);
+      setCalMonth(targetDate.getMonth());
+      setCalYear(targetDate.getFullYear());
+      if (onChange) {
+        onChange(presetId);
+      } else {
         onCustomRangeChange?.({ start: target, end: target });
       }
-      onChange(presetId);
       setIsOpen(false);
       return;
     }
 
-    onChange(presetId);
+    onChange?.(presetId);
     setIsOpen(false);
   };
 
   const handleApplyCustom = (e) => {
     e.preventDefault();
-    if (onCustomRangeChange) {
-      onCustomRangeChange({ start: localStart, end: localEnd });
+    const effectiveEnd = localEnd || localStart;
+    if (effectiveEnd && effectiveEnd !== localEnd) {
+      setLocalEnd(effectiveEnd);
     }
-    onChange('custom');
+    if (onCustomRangeChange) {
+      onCustomRangeChange({ start: localStart, end: effectiveEnd });
+    } else {
+      onChange?.('custom');
+    }
     setIsOpen(false);
   };
 
   const handleClearCustom = () => {
     setLocalStart('');
     setLocalEnd('');
-    if (onCustomRangeChange) {
-      onCustomRangeChange({ start: '', end: '' });
+    if (onReset) {
+      onReset();
+    } else if (onChange) {
+      onChange(defaultPreset);
+    } else {
+      onCustomRangeChange?.({ start: '', end: '' });
     }
-    onChange(defaultPreset);
     setIsOpen(false);
   };
 
@@ -300,35 +329,27 @@ export const DateRangeFilter = ({
 
   if (mode === 'single') {
     if (customRange?.start) {
-      const d = new Date(customRange.start + 'T00:00:00');
-      if (!isNaN(d.getTime())) {
-        displayLabel = d.toLocaleDateString('en-GB', {
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        });
-        shortDisplayLabel = d.toLocaleDateString('en-GB', {
-          day: 'numeric',
-          month: 'short',
-        });
-      } else {
-        displayLabel = customRange.start;
-        shortDisplayLabel = customRange.start;
-      }
+      displayLabel = formatDisplayDate(customRange.start, true);
+      shortDisplayLabel = formatDisplayDate(customRange.start, false);
     } else if (value === 'today') {
       displayLabel = 'Today';
       shortDisplayLabel = 'Today';
     }
-  } else if (value === 'custom') {
+  } else if (value === 'custom' || (!selectedPreset && (customRange?.start || customRange?.end))) {
     if (customRange.start && customRange.end) {
-      displayLabel = `${customRange.start} → ${customRange.end}`;
-      shortDisplayLabel = 'Range';
+      if (customRange.start === customRange.end) {
+        displayLabel = formatDisplayDate(customRange.start, true);
+        shortDisplayLabel = formatDisplayDate(customRange.start, false);
+      } else {
+        displayLabel = `${formatDisplayDate(customRange.start, false)} → ${formatDisplayDate(customRange.end, true)}`;
+        shortDisplayLabel = `${formatDisplayDate(customRange.start, false)}–${formatDisplayDate(customRange.end, false)}`;
+      }
     } else if (customRange.start) {
-      displayLabel = `From ${customRange.start}`;
-      shortDisplayLabel = customRange.start;
+      displayLabel = `From ${formatDisplayDate(customRange.start, true)}`;
+      shortDisplayLabel = formatDisplayDate(customRange.start, false);
     } else if (customRange.end) {
-      displayLabel = `Until ${customRange.end}`;
-      shortDisplayLabel = customRange.end;
+      displayLabel = `Until ${formatDisplayDate(customRange.end, true)}`;
+      shortDisplayLabel = formatDisplayDate(customRange.end, false);
     } else {
       displayLabel = 'Custom Range';
       shortDisplayLabel = 'Custom';
@@ -365,7 +386,11 @@ export const DateRangeFilter = ({
       </button>
 
       {isOpen && (
-        <div className={`drf-dropdown ${dropdownAlign === 'right' ? 'align-right' : 'align-left'}`}>
+        <div
+          className={`drf-dropdown ${mode === 'single' ? 'mode-single' : 'mode-range'} ${
+            dropdownAlign === 'right' ? 'align-right' : 'align-left'
+          }`}
+        >
           {/* Quick Presets Grid */}
           <div className="drf-presets-list">
             {activePresets.map((preset) => {
@@ -474,18 +499,7 @@ export const DateRangeFilter = ({
                 <button
                   type="button"
                   className="drf-today-btn"
-                  onClick={() => {
-                    const now = new Date();
-                    const pad = (n) => String(n).padStart(2, '0');
-                    const todayFormatted = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-                    setLocalStart(todayFormatted);
-                    setLocalEnd(todayFormatted);
-                    setCalMonth(now.getMonth());
-                    setCalYear(now.getFullYear());
-                    onCustomRangeChange?.({ start: todayFormatted, end: todayFormatted });
-                    onChange?.('today');
-                    setIsOpen(false);
-                  }}
+                  onClick={() => handleSelectPreset('today')}
                 >
                   Today
                 </button>
@@ -498,12 +512,18 @@ export const DateRangeFilter = ({
                 <div className="drf-summary-box">
                   {localStart ? (
                     localEnd ? (
-                      <span>
-                        Selected: <strong>{localStart}</strong> → <strong>{localEnd}</strong>
-                      </span>
+                      localStart === localEnd ? (
+                        <span>
+                          Selected: <strong>{formatDisplayDate(localStart)}</strong>
+                        </span>
+                      ) : (
+                        <span>
+                          Selected: <strong>{formatDisplayDate(localStart, false)}</strong> → <strong>{formatDisplayDate(localEnd)}</strong>
+                        </span>
+                      )
                     ) : (
                       <span>
-                        Start: <strong>{localStart}</strong> (Click end date)
+                        Start: <strong>{formatDisplayDate(localStart)}</strong> (Click end date, or Apply for 1 day)
                       </span>
                     )
                   ) : (

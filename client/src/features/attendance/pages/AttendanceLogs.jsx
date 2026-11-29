@@ -36,17 +36,25 @@ export default function AttendanceLogs() {
   // Active view tab (defaults to 'daily')
   const currentTab = searchParams.get('tab') || 'daily';
 
-  // URL state synchronization
+  // URL state synchronization (isolated per tab so filtering Daily never affects Raw Logs)
+  const dailyDate = searchParams.get('dailyDate') || todayStr;
+  const dailySearch = searchParams.get('dailySearch') || '';
+
   const currentPage = Number(searchParams.get('page')) || 1;
   const currentLimit = Number(searchParams.get('limit')) || 25;
-  const hasDateFilter = searchParams.has('preset') || searchParams.has('startDate') || searchParams.has('endDate');
-  const currentPreset = hasDateFilter ? (searchParams.get('preset') || '') : 'today';
-  const currentStartDate = hasDateFilter ? (searchParams.get('startDate') || '') : todayStr;
-  const currentEndDate = hasDateFilter ? (searchParams.get('endDate') || '') : todayStr;
-  const currentSearch = searchParams.get('search') || '';
+  const hasLogsDateFilter =
+    searchParams.has('preset') ||
+    searchParams.has('startDate') ||
+    searchParams.has('endDate');
+  const logsPreset = hasLogsDateFilter ? (searchParams.get('preset') || '') : 'today';
+  const logsStartDate = hasLogsDateFilter ? (searchParams.get('startDate') || '') : todayStr;
+  const logsEndDate = hasLogsDateFilter ? (searchParams.get('endDate') || '') : todayStr;
+  const logsSearch = searchParams.get('search') || '';
+
+  const activeSearch = currentTab === 'daily' ? dailySearch : logsSearch;
 
   // Local state for debounced search input
-  const [searchInput, setSearchInput] = useState(currentSearch);
+  const [searchInput, setSearchInput] = useState(activeSearch);
   const [logs, setLogs] = useState([]);
   const [pagination, setPagination] = useState({
     totalRecords: 0,
@@ -61,54 +69,57 @@ export default function AttendanceLogs() {
 
   // Daily Timesheet State
   const [dailyData, setDailyData] = useState({
-    date: currentStartDate || todayStr,
+    date: dailyDate || todayStr,
     kpi: null,
     exceptions: [],
     data: [],
   });
   const [dailyLoading, setDailyLoading] = useState(false);
   const [livePresenceCount, setLivePresenceCount] = useState(0);
+  const [monthlyStaffCount, setMonthlyStaffCount] = useState(null);
 
   const { socket } = useSocket();
 
-  // Helper to update URL search params
+  // Helper to update URL search params functionally so back-to-back updates never race
   const updateUrlParams = useCallback((newParams) => {
-    const updated = new URLSearchParams(searchParams);
-    Object.entries(newParams).forEach(([key, val]) => {
-      if (val !== undefined && val !== null && val !== '') {
-        updated.set(key, val);
-      } else {
-        updated.delete(key);
-      }
+    setSearchParams((prev) => {
+      const updated = new URLSearchParams(prev);
+      Object.entries(newParams).forEach(([key, val]) => {
+        if (val !== undefined && val !== null && val !== '') {
+          updated.set(key, val);
+        } else {
+          updated.delete(key);
+        }
+      });
+      return updated;
     });
-    setSearchParams(updated);
-  }, [searchParams, setSearchParams]);
+  }, [setSearchParams]);
 
-  // Tab change handler
+  // Tab change handler: keep each tab's own filters isolated
   const handleTabChange = (tabId) => {
+    if (tabId === 'daily') {
+      setSearchInput(dailySearch);
+      updateUrlParams({ tab: 'daily' });
+      return;
+    }
+
+    if (tabId === 'logs') {
+      setSearchInput(logsSearch);
+      updateUrlParams({ tab: 'logs' });
+      return;
+    }
+
     updateUrlParams({ tab: tabId });
   };
-
-  // Populate default Today filter in URL on initial visit if none set
-  useEffect(() => {
-    if (!hasDateFilter) {
-      updateUrlParams({
-        tab: currentTab,
-        preset: 'today',
-        startDate: todayStr,
-        endDate: todayStr,
-      });
-    }
-  }, []);
 
   // Fetch Daily Timesheet
   const loadDailyData = useCallback(async (targetDate) => {
     setDailyLoading(true);
-    const dateToQuery = targetDate || currentStartDate || todayStr;
+    const dateToQuery = targetDate || dailyDate || todayStr;
     const res = await fetchDailyTimesheet(dateToQuery);
     setDailyData(res);
     setDailyLoading(false);
-  }, [currentStartDate, todayStr]);
+  }, [dailyDate, todayStr]);
 
   // Fetch live count for presence badge
   const loadLiveCount = useCallback(async () => {
@@ -126,8 +137,8 @@ export default function AttendanceLogs() {
   const loadLogsData = useCallback(async () => {
     setLoading(true);
 
-    let start = currentStartDate;
-    let end = currentEndDate;
+    let start = logsStartDate;
+    let end = logsEndDate;
 
     if (start) start = `${start} 00:00:00`;
     if (end) end = `${end} 23:59:59.999`;
@@ -137,7 +148,7 @@ export default function AttendanceLogs() {
       limit: currentLimit,
       startDate: start,
       endDate: end,
-      search: currentSearch,
+      search: logsSearch,
     });
 
     setLogs(res.data || []);
@@ -145,7 +156,7 @@ export default function AttendanceLogs() {
       setPagination(res.pagination);
     }
     setLoading(false);
-  }, [currentPage, currentLimit, currentStartDate, currentEndDate, currentSearch]);
+  }, [currentPage, currentLimit, logsStartDate, logsEndDate, logsSearch]);
 
   useEffect(() => {
     loadLiveCount();
@@ -153,39 +164,50 @@ export default function AttendanceLogs() {
 
   useEffect(() => {
     if (currentTab === 'daily') {
-      loadDailyData(currentStartDate || todayStr);
+      loadDailyData(dailyDate || todayStr);
     } else if (currentTab === 'logs') {
       loadLogsData();
     }
-  }, [currentTab, currentStartDate, todayStr, loadDailyData, loadLogsData]);
+  }, [currentTab, dailyDate, todayStr, loadDailyData, loadLogsData]);
 
-  // Debounce search input changes (350ms)
+  // Sync local search input when URL search changes externally (Back/Forward, Reset, Tab switch)
   useEffect(() => {
+    setSearchInput(activeSearch);
+  }, [activeSearch]);
+
+  // Debounce search input changes per active tab (350ms)
+  useEffect(() => {
+    if (currentTab !== 'daily' && currentTab !== 'logs') return;
+
+    const targetUrlSearch = currentTab === 'daily' ? dailySearch : logsSearch;
     const timer = setTimeout(() => {
-      if (searchInput !== currentSearch) {
-        updateUrlParams({ search: searchInput, page: 1 });
+      if (searchInput !== targetUrlSearch) {
+        if (currentTab === 'daily') {
+          updateUrlParams({ dailySearch: searchInput });
+        } else {
+          updateUrlParams({ search: searchInput, page: 1 });
+        }
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [searchInput, currentSearch, updateUrlParams]);
+  }, [searchInput, currentTab, dailySearch, logsSearch, updateUrlParams]);
 
   // Real-time WebSocket scan handling
   useEffect(() => {
     if (!socket) return;
 
     const handleNewScan = (newLog) => {
-      if (currentPage === 1 && (currentPreset === 'all' || currentPreset === 'today')) {
+      if (currentPage === 1 && (logsPreset === 'all' || logsPreset === 'today') && !logsSearch) {
         setLogs((prev) => [newLog, ...prev.slice(0, currentLimit - 1)]);
         setPagination((prev) => ({
           ...prev,
           totalRecords: prev.totalRecords + 1,
         }));
-      } else {
+      } else if (logsPreset === 'all' || logsPreset === 'today') {
         setNewScansPending((prev) => prev + 1);
       }
 
-      const activeDate = currentStartDate || todayStr;
-      if (activeDate === todayStr) {
+      if (dailyDate === todayStr) {
         loadDailyData(todayStr);
       }
 
@@ -196,7 +218,7 @@ export default function AttendanceLogs() {
     return () => {
       socket.off('new_scan', handleNewScan);
     };
-  }, [socket, currentPage, currentLimit, currentPreset, currentStartDate, todayStr, loadDailyData, loadLiveCount]);
+  }, [socket, currentPage, currentLimit, logsPreset, logsSearch, dailyDate, todayStr, loadDailyData, loadLiveCount]);
 
   // Preset Date Filter Handler
   const handlePresetChange = (presetId) => {
@@ -243,36 +265,42 @@ export default function AttendanceLogs() {
 
   // Custom Date Change Handler
   const handleCustomRangeChange = ({ start, end }) => {
+    const effectiveStart = start || '';
+    const effectiveEnd = end || effectiveStart;
+    const isTodayRange = effectiveStart === todayStr && effectiveEnd === todayStr;
     updateUrlParams({
-      preset: 'custom',
-      startDate: start || '',
-      endDate: end || '',
+      preset: isTodayRange ? 'today' : 'custom',
+      startDate: effectiveStart,
+      endDate: effectiveEnd,
       page: 1,
     });
   };
 
-  // Direct Single Date Handler for Daily Timesheet
+  // Direct Single Date Handler for Daily Timesheet (isolated from Raw Logs filters)
   const handleSingleDateChange = (newDate) => {
     updateUrlParams({
-      preset: newDate === todayStr ? 'today' : 'custom',
-      startDate: newDate,
-      endDate: newDate,
-      page: 1,
+      dailyDate: newDate === todayStr ? undefined : newDate,
     });
-    loadDailyData(newDate);
   };
 
-  // Reset Filters Handler
+  // Reset Filters Handler (scoped to active tab)
   const handleResetFilters = () => {
     setSearchInput('');
-    setSearchParams(new URLSearchParams({
-      tab: currentTab,
+    if (currentTab === 'daily') {
+      updateUrlParams({
+        dailyDate: undefined,
+        dailySearch: undefined,
+      });
+      return;
+    }
+
+    updateUrlParams({
+      preset: undefined,
+      startDate: undefined,
+      endDate: undefined,
+      search: undefined,
       page: '1',
-      limit: String(currentLimit),
-      preset: 'today',
-      startDate: todayStr,
-      endDate: todayStr,
-    }));
+    });
   };
 
   // Pagination Change Handlers
@@ -291,13 +319,13 @@ export default function AttendanceLogs() {
     try {
       setIsExporting(true);
 
-      let start = currentStartDate ? `${currentStartDate} 00:00:00` : null;
-      let end = currentEndDate ? `${currentEndDate} 23:59:59.999` : null;
+      let start = logsStartDate ? `${logsStartDate} 00:00:00` : null;
+      let end = logsEndDate ? `${logsEndDate} 23:59:59.999` : null;
 
       const res = await fetchAttendanceLogs({
         startDate: start,
         endDate: end,
-        search: currentSearch,
+        search: logsSearch,
         exportAll: true,
       });
 
@@ -330,7 +358,7 @@ export default function AttendanceLogs() {
       a.setAttribute('href', url);
       a.setAttribute(
         'download',
-        `attendance_logs_${currentPreset || 'export'}_${formatDate(new Date())}.csv`
+        `attendance_logs_${logsPreset || 'export'}_${formatDate(new Date())}.csv`
       );
       document.body.appendChild(a);
       a.click();
@@ -362,7 +390,7 @@ export default function AttendanceLogs() {
           onClose={() => setRegisterLog(null)}
           onRegisterSuccess={() => {
             setRegisterLog(null);
-            loadDailyData(currentStartDate || todayStr);
+            loadDailyData(dailyDate || todayStr);
             loadLogsData();
           }}
         />
@@ -412,13 +440,13 @@ export default function AttendanceLogs() {
             search={searchInput}
             onSearchChange={setSearchInput}
             isDaily={currentTab === 'daily'}
-            selectedDate={currentStartDate || todayStr}
+            selectedDate={dailyDate}
             todayStr={todayStr}
             onSingleDateChange={handleSingleDateChange}
-            preset={currentPreset}
+            preset={logsPreset}
             onPresetChange={handlePresetChange}
-            startDate={currentStartDate}
-            endDate={currentEndDate}
+            startDate={logsStartDate}
+            endDate={logsEndDate}
             onCustomRangeChange={handleCustomRangeChange}
             onReset={handleResetFilters}
           />
@@ -429,7 +457,7 @@ export default function AttendanceLogs() {
           <>
             <div className="table-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-                <h2>Daily Timesheet ({currentStartDate || todayStr})</h2>
+                <h2>Daily Timesheet ({dailyDate})</h2>
                 {dailyData.calendarInfo?.isNonWorking && (
                   <span
                     style={{
@@ -481,10 +509,10 @@ export default function AttendanceLogs() {
             <div className="table-header">
               <h2>Monthly Register Grid</h2>
               <div className="records-count">
-                {dailyData.data?.length || '-'} Staff
+                {monthlyStaffCount ?? (dailyData.data?.length || '-')} Staff
               </div>
             </div>
-            <MonthlyGrid />
+            <MonthlyGrid onStaffCountChange={setMonthlyStaffCount} />
           </>
         )}
 

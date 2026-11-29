@@ -390,13 +390,16 @@
     padding: 0 6px;
   }
 
-  /* Requirement 1: On mobile screen, just show the calendar directly */
-  .drf-presets-list {
+  /* Single mode (Daily): on mobile screen, show only the calendar directly */
+  .drf-dropdown.mode-single .drf-presets-list {
     display: none !important;
   }
 
-  .drf-calendar-section {
+  .drf-dropdown.mode-single .drf-calendar-section {
     border-top: none !important;
+  }
+
+  .drf-calendar-section {
     padding: 10px 12px !important;
   }
 
@@ -404,6 +407,8 @@
   .drf-dropdown {
     width: 280px !important;
     max-width: calc(100vw - 20px) !important;
+    max-height: min(78vh, 540px);
+    overflow-y: auto;
     right: 0 !important;
     left: auto !important;
     box-sizing: border-box !important;

@@ -6,7 +6,7 @@ import { printMonthlyMatrixA4 } from '../../utils/printMonthlyA4';
 import { getFormattedScanLines } from '../../utils/monthlyReportHelpers';
 import { Download, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
 
-export default function MonthlyGrid() {
+export default function MonthlyGrid({ onStaffCountChange }) {
   const currentDate = new Date();
   const [year, setYear] = useState(currentDate.getFullYear());
   const [month, setMonth] = useState(currentDate.getMonth() + 1);
@@ -19,8 +19,9 @@ export default function MonthlyGrid() {
     setLoading(true);
     const res = await fetchMonthlyGrid(year, month);
     setGridData(res);
+    onStaffCountChange?.(res?.matrix?.length ?? 0);
     setLoading(false);
-  }, [year, month]);
+  }, [year, month, onStaffCountChange]);
 
   useEffect(() => {
     loadGrid();
