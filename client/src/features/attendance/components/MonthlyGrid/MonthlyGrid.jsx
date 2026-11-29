@@ -3,6 +3,7 @@ import './MonthlyGrid.css';
 import { fetchMonthlyGrid } from '../../services/attendanceApi';
 import { exportMonthlyMatrixToExcel } from '../../utils/exportMonthlyExcel';
 import { printMonthlyMatrixA4 } from '../../utils/printMonthlyA4';
+import { getFormattedScanLines } from '../../utils/monthlyReportHelpers';
 import { Download, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export default function MonthlyGrid() {
@@ -206,9 +207,9 @@ export default function MonthlyGrid() {
                           className={`day-td ${weekend ? 'weekend-td' : ''} ${holiday ? 'holiday-td' : ''}`}
                           title={
                             dayInfo && dayInfo.times
-                              ? `${emp.employeeName} (Day ${dayNum}): ${dayInfo.times}`
+                              ? `${emp.employeeName} (Day ${dayNum}):\n${getFormattedScanLines(dayInfo).join('\n')}`
                               : holiday
-                                ? `${holiday.name}: ${status}`
+                                ? `${holiday.name}${holiday.localName ? ` (${holiday.localName})` : ''}: ${status}`
                                 : `${emp.employeeName} (Day ${dayNum}): ${status}`
                           }
                         >

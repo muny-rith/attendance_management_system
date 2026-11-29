@@ -196,3 +196,55 @@ export function getEmployeeSummaryCounts(emp) {
   const presentDays = Number(emp?.presentDays) || 0;
   return { lateDays, absentDays, presentDays };
 }
+
+function toMinutesFromHHMM(hhmm) {
+  const [h, m] = String(hhmm || '').split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return h * 60 + m;
+}
+
+/**
+ * Group an employee's day scans cleanly onto one line per shift.
+ */
+export function getFormattedScanLines(dayInfo) {
+  if (Array.isArray(dayInfo?.shiftLines) && dayInfo.shiftLines.length > 0) {
+    return dayInfo.shiftLines;
+  }
+
+  const rawTimes = String(dayInfo?.times || '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (rawTimes.length === 0) return [];
+  if (rawTimes.length === 1) return [rawTimes[0]];
+  if (rawTimes.length === 2) {
+    const firstMins = toMinutesFromHHMM(rawTimes[0]);
+    const secondMins = toMinutesFromHHMM(rawTimes[1]);
+    if (firstMins !== null && secondMins !== null && firstMins < 720 && secondMins > 720 && secondMins <= 1030) {
+      return [`${rawTimes[0]} - ${rawTimes[1]}`];
+    }
+  }
+
+  const windows = [
+    ['Morning', rawTimes.filter((t) => { const m = toMinutesFromHHMM(t); return m !== null && m < 720; })],
+    ['Afternoon', rawTimes.filter((t) => { const m = toMinutesFromHHMM(t); return m !== null && m >= 720 && m <= 1030; })],
+    ['Evening', rawTimes.filter((t) => { const m = toMinutesFromHHMM(t); return m !== null && m > 1030; })],
+  ];
+
+  const grouped = [];
+  for (const [label, list] of windows) {
+    if (list.length === 0) continue;
+    grouped.push(`${label}: ${list.length === 2 ? `${list[0]} - ${list[1]}` : list.join(', ')}`);
+  }
+
+  return grouped.length > 0 ? grouped : [rawTimes.join(', ')];
+}
+
+/**
+ * Split a holiday's English name and optional Khmer name onto clean separate lines.
+ */
+export function getHolidayNoteLines(holiday) {
+  if (!holiday) return [];
+  return holiday.localName ? [holiday.name, `(${holiday.localName})`] : [holiday.name];
+}

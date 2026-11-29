@@ -332,6 +332,51 @@ function evaluateEmployeeDay({ emp, empScans, dateType, nowMinutes, nonWorking }
 }
 
 /**
+ * Formats an employee's day scans grouped by shift so each shift renders on its own line.
+ */
+function buildShiftScanLines(evalRes, dayScans) {
+  const shiftEntries = [
+    ['Full-Day', evalRes.fullDayData],
+    ['Morning', evalRes.morningData],
+    ['Afternoon', evalRes.afternoonData],
+    ['Evening', evalRes.eveningData],
+  ];
+
+  const lines = [];
+  const coveredTimes = new Set();
+
+  for (const [label, data] of shiftEntries) {
+    if (!data) continue;
+    const inStr = String(data.in || '').replace(' (Stayed)', '');
+    const outStr = data.out ? String(data.out).replace(' (Stayed)', '') : null;
+    if (inStr) coveredTimes.add(inStr);
+    if (outStr) coveredTimes.add(outStr);
+
+    lines.push(`${label}: ${data.out ? `${data.in} - ${data.out}` : data.in}`);
+  }
+
+  const extraScans = dayScans
+    .map(s => s.scan_time.slice(0, 5))
+    .filter(t => !coveredTimes.has(t));
+
+  if (lines.length === 0 && extraScans.length > 0) {
+    const windows = [
+      ['Morning', extraScans.filter(t => toWholeMinutes(t) < 720)],
+      ['Afternoon', extraScans.filter(t => { const m = toWholeMinutes(t); return m >= 720 && m <= 1030; })],
+      ['Evening', extraScans.filter(t => toWholeMinutes(t) > 1030)],
+    ];
+    for (const [label, list] of windows) {
+      if (list.length === 0) continue;
+      lines.push(`${label}: ${list.length === 2 ? `${list[0]} - ${list[1]}` : list.join(', ')}`);
+    }
+  } else if (extraScans.length > 0) {
+    lines.push(`Other: ${extraScans.join(', ')}`);
+  }
+
+  return lines;
+}
+
+/**
  * Calculates Daily Timesheet and Status for all employees on a given date.
  */
 exports.getDailyTimesheet = async (dateStr) => {
@@ -632,7 +677,8 @@ exports.getMonthlyGrid = async (year, month) => {
         daysData[day] = {
           status: isLate ? 'LATE' : 'PRESENT',
           scansCount: dayScans.length,
-          times: dayScans.map(s => s.scan_time.slice(0, 5)).join(', ')
+          times: dayScans.map(s => s.scan_time.slice(0, 5)).join(', '),
+          shiftLines: buildShiftScanLines(evalRes, dayScans)
         };
       } else if (dayNonWorking.isNonWorking) {
         daysData[day] = {

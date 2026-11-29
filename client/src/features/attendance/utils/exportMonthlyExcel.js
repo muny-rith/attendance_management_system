@@ -5,11 +5,123 @@ import {
   STATUS_STYLE_MAP,
   getCalendarDayCounts,
   getEmployeeSummaryCounts,
+  getFormattedScanLines,
+  getHolidayNoteLines,
   groupConsecutiveHolidays,
   loadSchoolLogoBase64,
 } from './monthlyReportHelpers.js';
 
 const FONT_FAMILY = 'Battambang';
+
+function estimateLineVisualUnits(line) {
+  let units = 0;
+  for (const ch of String(line || '')) {
+    const code = ch.charCodeAt(0);
+    // Khmer combining vowels/coeng/signs take less horizontal advance than base letters
+    if (code >= 0x17b4 && code <= 0x17dd) {
+      units += 0.35;
+    } else if (code >= 0x1780 && code <= 0x17ff) {
+      units += 1.05;
+    } else {
+      units += 0.95;
+    }
+  }
+  return units;
+}
+
+/**
+ * Assigns a formatted multi-line Excel Note and records its target VML popup dimensions.
+ */
+function assignFormattedNote(cell, rowNum, colNum, lines, noteSizes, boldFirstLine = false) {
+  const cleanLines = (lines || []).filter(Boolean);
+  if (cleanLines.length === 0) return;
+
+  cell.note = {
+    texts: cleanLines.map((line, idx) => ({
+      font: {
+        name: FONT_FAMILY,
+        size: 9,
+        bold: boldFirstLine && idx === 0,
+        color: { argb: 'FF0F172A' },
+      },
+      text: idx < cleanLines.length - 1 ? `${line}\n` : line,
+    })),
+    margins: {
+      insetmode: 'auto',
+      inset: [0.1, 0.12, 0.12, 0.12],
+    },
+  };
+
+  const maxUnits = Math.max(...cleanLines.map(estimateLineVisualUnits), 12);
+  const widthPt = Math.min(Math.max(Math.round(maxUnits * 6.2 + 28), 145), 275);
+  const heightPt = Math.max(38, cleanLines.length * 16 + 14);
+  const colsSpan = Math.max(5, Math.ceil(widthPt / 23));
+  const rowsSpan = Math.max(2, Math.ceil(heightPt / 16.5));
+
+  noteSizes.set(`${rowNum - 1}_${colNum - 1}`, {
+    widthPt,
+    heightPt,
+    colsSpan,
+    rowsSpan,
+  });
+}
+
+/**
+ * Expands ExcelJS's hardcoded 2-column VML comment shapes to match computed text sizes.
+ */
+async function resizeWorkbookCommentVml(buffer, noteSizes) {
+  if (!noteSizes || noteSizes.size === 0) return buffer;
+
+  try {
+    const jszipMod = await import('jszip');
+    const JSZip = jszipMod?.default || jszipMod;
+    const zip = await JSZip.loadAsync(buffer);
+    const vmlPath = 'xl/drawings/vmlDrawing1.vml';
+    const vmlFile = zip.file(vmlPath);
+    if (!vmlFile) return buffer;
+
+    const vmlXml = await vmlFile.async('string');
+    const updatedXml = vmlXml.replace(/<v:shape\b[\s\S]*?<\/v:shape>/g, (shapeXml) => {
+      const rowMatch = shapeXml.match(/<x:Row>(\d+)<\/x:Row>/);
+      const colMatch = shapeXml.match(/<x:Column>(\d+)<\/x:Column>/);
+      if (!rowMatch || !colMatch) return shapeXml;
+
+      const row0 = Number(rowMatch[1]);
+      const col0 = Number(colMatch[1]);
+      const size = noteSizes.get(`${row0}_${col0}`);
+      if (!size) return shapeXml;
+
+      const leftCol = col0 + 1;
+      const topRow = Math.max(row0 - 1, 0);
+      const rightCol = leftCol + size.colsSpan;
+      const bottomRow = topRow + size.rowsSpan;
+
+      return shapeXml
+        .replace(/width:[^;"]+/, `width:${size.widthPt}pt`)
+        .replace(/height:[^;"]+/, `height:${size.heightPt}pt`)
+        .replace(
+          /<v:textbox style="([^"]*)"/,
+          (_, styleStr) =>
+            styleStr.includes('mso-fit-shape-to-text')
+              ? `<v:textbox style="${styleStr}"`
+              : `<v:textbox style="${styleStr};mso-fit-shape-to-text:t"`
+        )
+        .replace(
+          /<x:Anchor>[^<]*<\/x:Anchor>/,
+          `<x:Anchor>${leftCol}, 6, ${topRow}, 8, ${rightCol}, 4, ${bottomRow}, 12</x:Anchor>`
+        );
+    });
+
+    zip.file(vmlPath, updatedXml);
+    return await zip.generateAsync({
+      type: 'uint8array',
+      compression: 'DEFLATE',
+    });
+  } catch (err) {
+    console.warn('Could not resize Excel note popup dimensions:', err);
+    return buffer;
+  }
+}
 
 const CELL_BORDER = {
   top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
@@ -87,6 +199,7 @@ export async function exportMonthlyMatrixToExcel({ year, month, gridData }) {
   const monthShort = MONTH_SHORT_NAMES[month - 1] || `M${month}`;
   const totalCols = 2 + daysInMonth + 3; // No., Name, Days..., Late, Absence, Present
   const lastColLetter = getColumnLetter(totalCols);
+  const noteSizes = new Map();
 
   const { workingDays, publicHolidays, weekendDays } = getCalendarDayCounts(
     year,
@@ -270,7 +383,7 @@ export async function exportMonthlyMatrixToExcel({ year, month, gridData }) {
       topFill = 'FF3730A3';
       bottomFill = 'FF4338CA';
       bottomColor = 'FFE0E7FF';
-      topCell.note = holiday.localName ? `${holiday.name} (${holiday.localName})` : holiday.name;
+      assignFormattedNote(topCell, 5, colIdx, getHolidayNoteLines(holiday), noteSizes, true);
     } else if (isWeekend) {
       topFill = 'FF334155';
       bottomFill = 'FF475569';
@@ -373,8 +486,11 @@ export async function exportMonthlyMatrixToExcel({ year, month, gridData }) {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cellFill } };
       cell.border = CELL_BORDER;
 
-      if (dayInfo?.times) {
-        cell.note = `Scans: ${dayInfo.times}`;
+      if (dayInfo?.times || (Array.isArray(dayInfo?.shiftLines) && dayInfo.shiftLines.length > 0)) {
+        const scanLines = getFormattedScanLines(dayInfo);
+        if (scanLines.length > 0) {
+          assignFormattedNote(cell, rowNum, colIdx, ['Scans:', ...scanLines], noteSizes, true);
+        }
       }
     });
 
@@ -503,7 +619,8 @@ export async function exportMonthlyMatrixToExcel({ year, month, gridData }) {
   // ---------------------------------------------------------------------------
   // Download .xlsx
   // ---------------------------------------------------------------------------
-  const buffer = await workbook.xlsx.writeBuffer();
+  const rawBuffer = await workbook.xlsx.writeBuffer();
+  const buffer = await resizeWorkbookCommentVml(rawBuffer, noteSizes);
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
